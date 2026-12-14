@@ -25,8 +25,8 @@
 //   TParameter<double> "dt_ns", "t0_ns", "nChannels", "recordLength"
 //
 // USO:
-//   root -l -b -q 'convertWfm.C+("wire14_500mVin_end_Wfm.bin")'
-//   root -l -b -q 'convertWfm.C+("in_Wfm.bin", "out.root", 2, 0.2, -50.)'
+//   root -l -b -q -e 'gSystem->SetBuildDir("processing", kFALSE)' 'convertWfm.C+("wire14_500mVin_end_Wfm.bin")'
+//   Gli artefatti ACLiC vengono salvati in "processing"; il file ROOT accanto all'input.
 // ============================================================
 
 #include <TFile.h>
@@ -34,6 +34,7 @@
 #include <TProfile.h>
 #include <TParameter.h>
 #include <TString.h>
+#include <TSystem.h>
 
 #include <cstdint>
 #include <fstream>
@@ -142,13 +143,19 @@ void convertWfm(const char* inFile, const char* outFile = "", int nCh = 2,
               << "            Passa dt_ns (e t0_ns) o metti l'header XML accanto al file.\n";
   }
 
-  // --- File di output ----------------------------------------
-  TString outName(outFile);
-  if (outName.IsNull()) {
-    outName = inFile;
-    if (outName.EndsWith(".bin")) outName.Remove(outName.Length() - 4);
-    outName += ".root";
+  // --- File di output accanto all'input -----------------------
+  TString outputBase(outFile);
+  if (outputBase.IsNull()) {
+    outputBase = gSystem->BaseName(inFile);
+    if (outputBase.EndsWith(".bin")) outputBase.Remove(outputBase.Length() - 4);
+    outputBase += ".root";
+  } else {
+    outputBase = gSystem->BaseName(outFile);
   }
+  TString inputDir = gSystem->DirName(inFile);
+  TString outName = inputDir.IsNull() || inputDir == "."
+                        ? outputBase
+                        : inputDir + "/" + outputBase;
   TFile fout(outName, "RECREATE");
   if (fout.IsZombie()) {
     std::cerr << "ERRORE: impossibile creare " << outName << "\n";
