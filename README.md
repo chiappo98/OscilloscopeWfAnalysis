@@ -16,7 +16,7 @@ Requisiti: ROOT 6.
 ### Uso
 
 ```bash
-root -l -b -q 'convertWfm.C+("wire14_500mVin_end_Wfm.bin")'
+root -l -b -q -e 'gSystem->SetBuildDir("processing", kFALSE)' 'convertWfm.C+("wire14_500mVin_end_Wfm.bin")'
 ```
 
 Argomenti (tutti tranne il primo sono opzionali):
@@ -24,7 +24,7 @@ Argomenti (tutti tranne il primo sono opzionali):
 | Argomento | Default | Significato |
 |---|---|---|
 | `inFile` | — | File binario di input |
-| `outFile` | `""` | File ROOT di output. Se vuoto: stesso nome con estensione `.root` |
+| `outFile` | `""` | Nome del file ROOT di output, salvato accanto all'input. Se vuoto: stesso nome dell'input con estensione `.root` |
 | `nCh` | `2` | Numero di canali salvati nel file |
 | `dt_ns` | `-1` | Passo di campionamento in ns (usato solo se manca l'header XML) |
 | `t0_ns` | `0` | Tempo del primo campione in ns (usato solo se manca l'header XML) |
@@ -32,8 +32,10 @@ Argomenti (tutti tranne il primo sono opzionali):
 Esempio con tutti gli argomenti:
 
 ```bash
-root -l -b -q 'convertWfm.C+("in_Wfm.bin", "out.root", 2, 0.2, -50.)'
+root -l -b -q -e 'gSystem->SetBuildDir("processing", kFALSE)' 'convertWfm.C+("in_Wfm.bin", "out.root", 2, 0.2, -50.)'
 ```
+
+Gli artefatti di compilazione ACLiC (`.d`, `.so`, `.pcm`) vengono creati in `processing/`. Il file `.root` viene invece creato nella stessa cartella del file binario di input; se `outFile` include un percorso, viene usato solo il suo nome.
 
 ### Formato del file binario
 
@@ -96,7 +98,7 @@ I file da confrontare sono **scritti nel codice**, all'inizio dello script, cias
 
 ```cpp
 const std::vector<InputFile> kFiles = {
-    {"wire14_500mVin_end_Wfm.root",   "wire14 end"},
+    {"wire14_500mVin_end_Wfm.root", "wire14 end"},
     {"wire14_500mVin_start_Wfm.root", "wire14 start"},
     // {"altro_file_Wfm.root", "etichetta"},
 };
@@ -108,23 +110,36 @@ const std::vector<InputFile> kFiles = {
 root -l 'plotWaveforms.C(42)'              # evento 42, a schermo
 root -l 'plotWaveforms.C(42, true)'        # salva anche i PDF
 root -l -b -q 'plotWaveforms.C(42, true)'  # solo PDF, senza grafica
+root -l 'plotWaveforms.C("se", 42)'        # singleEvent: evento 42
+root -l 'plotWaveforms.C("me", 10, 42)'    # multipleEvents: 10 eventi da 42 a 51
+root -l 'plotWaveforms.C("me", 10, 42, true)' # salva un PDF per file
+root -l 'plotWaveforms.C("me", 10, 42, false, false)' # disattiva noiseReduction
 ```
 
 | Argomento | Default | Significato |
 |---|---|---|
-| `event` | `0` | Numero dell'evento (entry del TTree) da disegnare |
-| `save` | `false` | Se `true` salva `waveform_evt<N>_ch<C>.pdf` per ogni canale |
+| `mode` | — | `"se"` per `singleEvent`, `"me"` per `multipleEvents` |
+| `number` | — | In modalità `se`, numero dell'evento. In modalità `me`, quanti eventi plottare per file |
+| `startEvent` | `0` | In modalità `me`, evento iniziale incluso |
+| `save` | `false` | Se `true` salva i grafici in PDF: un PDF per canale in `se`, uno per file in `me` |
+| `noiseReduction` | `true` | In `me`, calcola per ogni file l'RMS dei massimi di `ch0` nei primi 50 ns e plotta solo gli eventi con massimo `< 4 × RMS`. Passa `false` per disattivare calcolo e filtro |
+
+Le chiamate precedenti `plotWaveforms(event)` e `plotWaveforms(event, true)` continuano a funzionare e selezionano un singolo evento.
 
 ### Cosa fa
 
-- Apre ogni file in `kFiles` e legge l'evento richiesto dal TTree `waveforms`.
+- Apre ogni file in `kFiles` e legge l'evento richiesto (o l'intervallo di eventi) dal TTree `waveforms`.
 - Riconosce da solo i canali presenti (`ch0`, `ch1`, …) e la loro lunghezza.
-- Crea **una canvas per canale** e sovrappone una curva per file, con colori diversi (8 colori, poi si ripetono) e la legenda.
+- In modalità `se`, crea una canvas per canale e sovrappone una curva per file.
+- In modalità `me`, usa solo `ch0` e crea una canvas per file con gli eventi selezionati sovrapposti; la legenda identifica ciascun evento.
+- In modalità `me`, `noiseReduction` calcola separatamente per ogni file il massimo di `ch0` nei primi 50 ns sui primi `number` eventi candidati, stampa a terminale l'RMS (deviazione standard) della distribuzione e plotta gli eventi con massimo strettamente inferiore a `4 × RMS`. Se alcuni candidati sono esclusi, continua con gli eventi successivi finché ne ha plottati `number`. Se raggiunge la fine del file prima, avvisa e plotta quelli disponibili.
+- Se manca `dt_ns`, il filtro non è applicabile: viene mostrato un avviso e si plottano gli eventi in sequenza senza filtraggio.
+- I colori distinguono i file in `se` e gli eventi in `me` (8 colori, poi si ripetono).
 - L'asse x è in ns se il file contiene `dt_ns`, altrimenti è l'indice di campione.
 
 Le situazioni anomale vengono segnalate senza interrompere lo script:
 - file mancante o senza TTree → il file viene saltato;
-- evento fuori range in un file → quel file viene saltato;
+- evento fuori range in `se` → quel file viene saltato; in `me` viene saltato solo l'evento fuori range;
 - file con l'asse dei tempi in ns mescolati a file senza → avviso, perché le curve non sono confrontabili sull'asse x.
 
 ---
@@ -133,10 +148,10 @@ Le situazioni anomale vengono segnalate senza interrompere lo script:
 
 ```bash
 # 1. Conversione (meglio con l'header XML nella stessa cartella)
-root -l -b -q 'convertWfm.C+("wire14_500mVin_end_Wfm.bin")'
-root -l -b -q 'convertWfm.C+("wire14_500mVin_start_Wfm.bin")'
+root -l -b -q -e 'gSystem->SetBuildDir("processing", kFALSE)' 'convertWfm.C+("wire14_500mVin_end_Wfm.bin")'
+root -l -b -q -e 'gSystem->SetBuildDir("processing", kFALSE)' 'convertWfm.C+("wire14_500mVin_start_Wfm.bin")'
 
-# 2. Aggiornare kFiles in plotWaveforms.C con i file .root prodotti
+# 2. Aggiornare kFiles in plotWaveforms.C con i file .root prodotti accanto agli input
 
 # 3. Confronto di un evento
 root -l 'plotWaveforms.C(0)'
